@@ -1,6 +1,11 @@
+from collections.abc import Iterator
+from functools import lru_cache
+
 from sqlalchemy import MetaData, create_engine, event
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, Session
+
+from app.config import database_url
 
 
 class Base(DeclarativeBase):
@@ -14,7 +19,7 @@ class Base(DeclarativeBase):
 
 
 def make_engine(url: str) -> Engine:
-    engine = create_engine(url)
+    engine = create_engine(url, hide_parameters=True)
     if engine.dialect.name == "sqlite":
         # SQLite defaults to ignoring foreign keys on each new connection.
         @event.listens_for(engine, "connect")
@@ -24,3 +29,13 @@ def make_engine(url: str) -> Engine:
             cursor.close()
 
     return engine
+
+
+@lru_cache(maxsize=1)
+def application_engine(url: str) -> Engine:
+    return make_engine(url)
+
+
+def get_session() -> Iterator[Session]:
+    with Session(application_engine(database_url())) as session:
+        yield session

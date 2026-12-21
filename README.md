@@ -2,7 +2,7 @@
 
 AccioJob India AI Open · Round 2 · AI Engineer (Build)
 
-**Phase 1 is a runnable foundation.** A minimal React/JSX page checks the FastAPI process. Alembic creates nine application tables. A transactional importer loads the supplied catalog into SQLite. There is no signup, search, order submission, MCP server or language model integration yet.
+**Phase 2 adds identity and profiles.** FastAPI now supports signup, login, authenticated profile updates and isolated evaluator accounts. Alembic manages ten application tables. The existing React/JSX page checks API connectivity. Use Swagger or an HTTP client for authentication. Search, ordering, MCP and the AI agent are future work.
 
 See [architecture and walkthrough](ARCHITECTURE.md) for schema decisions and [development plan](DEVELOPMENT_PLAN.md) for the next milestones.
 
@@ -30,7 +30,7 @@ npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run dev
 ```
 
-Open [the React page](http://localhost:5173) or the URL printed by Vite. The page requests `/api/health` through Vite's development proxy to port 8000. The page can retry after an API restart. A production host will need equivalent routing. [FastAPI documentation](http://127.0.0.1:8000/docs) shows the single application route.
+Open [the React page](http://localhost:5173) or the URL printed by Vite. The page requests `/api/health` through Vite's development proxy to port 8000. The page can retry after an API restart. A production host will need equivalent routing. [FastAPI documentation](http://127.0.0.1:8000/docs) lets you try all seven operations. Paste only the raw token into Swagger's Authorize dialog.
 
 **Verification from a separate root terminal**
 
@@ -45,6 +45,73 @@ Set-Location backend
 ```
 
 Tests use temporary SQLite files and apply the actual migration. The database is never rebuilt by the web process. For a future schema change, edit the models, run `python -m alembic revision --autogenerate -m "describe change"` from `backend` using the virtual environment, review the revision and test it before upgrading.
+
+## Authentication and profiles
+
+For an existing Phase 1 checkout, install the updated `requirements-dev.txt` and run `alembic upgrade head` from `backend` with the virtual environment as shown above. Revision `0002` adds only `auth_sessions`. Keep the existing database. There is no need to reimport the catalog. Downgrading to `0001` drops the session table and ends every session.
+
+Send JSON bodies. Protected routes take exactly one `Authorization: Bearer <token>` header. Always use HTTPS off localhost. Keep the token in memory and out of URLs, source control and logs. The example values in angle brackets stand for runtime values.
+
+| Method and path | Example request body | Successful response |
+| --- | --- | --- |
+| POST /api/auth/signup | `{"email":"riya@example.com","password":"<private passphrase>","profile":{"city":"Pune","diet":"jain"}}` | 201 `{"token":"<token>"}` |
+| POST /api/auth/login | `{"email":"riya@example.com","password":"<private passphrase>"}` | 200 `{"token":"<new token>"}` |
+| GET /api/auth/me | Bearer header | 200 `{"id":1,"email":"riya@example.com"}` |
+| GET /api/profile | Bearer header | 200 with the caller's profile |
+| PATCH /api/profile | `{"allergens":["Peanuts","tree nuts"],"budget":500}` and bearer header | 200 with the complete updated profile |
+| POST /api/eval/token | `{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}` | 200 `{"token":"<token>"}` |
+| GET /api/health | None | 200 `{"status":"ok"}` |
+
+For the Pune example, the profile after the patch is
+
+```json
+{
+  "address": null, "city": "Pune", "lat": null, "lng": null,
+  "diet": "jain", "allergens": ["peanut", "tree_nut"], "budget": 500,
+  "delivery_coordinates": {"lat": 18.5204, "lng": 73.8567, "source": "city_centre"}
+}
+```
+
+**Run an isolated evaluator example in PowerShell** with the backend running. Each invocation creates another account in the configured database.
+
+```powershell
+$base = "http://127.0.0.1:8000/api"
+$body = '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+$issued = Invoke-RestMethod "$base/eval/token" -Method Post -ContentType "application/json" -Body $body
+$headers = @{ Authorization = "Bearer $($issued.token)" }
+Invoke-RestMethod "$base/auth/me" -Headers $headers
+Invoke-RestMethod "$base/profile" -Headers $headers
+Invoke-RestMethod "$base/profile" -Headers $headers -Method Patch -ContentType "application/json" -Body '{"budget":450}'
+Remove-Variable issued, headers
+```
+
+### Account and profile rules
+
+- Signup takes a validated case-insensitive email, a 12–256 character nonblank password and an optional nested `profile`. Email syntax is checked without contacting mail servers. Login issues a separate token. The server stores Argon2id password hashes and only the SHA-256 digest of each 32-byte random token. Tokens expire after 1,440 minutes by default. Set `SESSION_TTL_MINUTES` before startup to change the lifetime of new sessions.
+- Missing, invalid or expired credentials return 401. Duplicate signup returns 409. Invalid fields and unknown allergens return 422. Validation errors omit submitted values. Access to the caller's identity comes exclusively from the bearer token.
+- Omitted profile fields default to Bengaluru, `veg`, an empty allergen list and no address, exact coordinates or budget. A supplied budget must be a positive whole number of rupees within the signed 32-bit range. Supported diets are `veg`, `nonveg`, `jain` and `eggetarian`.
+- The seven allergen codes appear in the dataset audit below. Matching ignores case, converts spaces and hyphens to underscores and removes duplicates. Aliases include peanuts, groundnut(s), tree nuts, treenut(s), milk, eggs, soya, soybean and shell fish. Ambiguous terms such as "nuts" fail validation. The entire update fails if any label is unknown.
+- PATCH changes only supplied fields. Send `null` for a cleared budget or address and `[]` for cleared allergens. Provide `lat` and `lng` together or clear both with `null`. Latitude must be within ±90 and longitude within ±180. Changing city or address without a new pair clears stale coordinates. A changed profile advances the owner's cart version and expires their unused active previews in the same transaction.
+- The response keeps raw coordinates separate from the read-only `delivery_coordinates` field. Exact coordinates take precedence with source `provided`. Otherwise the following fixed simulation centres give deterministic results across machines. They are approximations, unsuitable as a street address.
+
+| Supported city | Latitude | Longitude |
+| --- | ---: | ---: |
+| Bengaluru | 12.9716 | 77.5946 |
+| Mumbai | 19.0760 | 72.8777 |
+| Delhi | 28.6139 | 77.2090 |
+| Hyderabad | 17.3850 | 78.4867 |
+| Chennai | 13.0827 | 80.2707 |
+| Pune | 18.5204 | 73.8567 |
+
+### Competition endpoint and deployment limits
+
+`POST /api/eval/token` is intentionally enabled without a secret or an existing account. Send the profile object directly. Every call creates an independent user with password login disabled, an empty cart, a profile and an ordinary expiring bearer session. Keep the route available to the competition evaluator. It permits anonymous database writes. Isolate competition data, limit request size and rate at the gateway, monitor account growth and schedule cleanup of stale evaluation users and expired sessions. For a separate public deployment, exclude this route at the gateway. These operational controls, logout, password recovery and email ownership verification are outside this milestone.
+
+### Verified Phase 2 results
+
+The baseline passed all 19 tests in 11.19 seconds before edits. The full suite passed **51 tests in 27.44 seconds** with no warnings. It includes a late registration failure, expired and malformed sessions, access across owners, profile changes, preview invalidation and all 40 supplied profiles. The frontend production build and Python dependency check passed.
+
+The existing SQLite database advanced to `0002` with no pending Alembic changes. All 120 restaurant rows and 3,000 dish rows matched their pre-upgrade checksums. SQLite integrity and foreign key checks passed. Live HTTP checks on a temporary database exercised normal signup/login and all 40 evaluator profiles. The database dump and captured server logs contained no raw tokens or signup password. PostgreSQL verification remains offline only.
 
 ### Verified Phase 1 results
 
@@ -102,7 +169,7 @@ Eight descriptions differ from the standard cuisine/city sentence. R007 and R077
 
 Intent 5 requests a large office order with a ₹400 profile budget. The later evaluator must distinguish a budget conflict from high-value approval. Intent 6 names “Spice House 7”, which is absent. R007 is Dosa Junction 7. Do not silently substitute it. Intent 1 mentions ETA but omits it from the structured expectations. Preserve the supplied fixtures and document any additional scoring criteria.
 
-**M6 has not run.** Task success, constraint violations, average tool calls, latency, LLM usage and cost are unmeasured. Phase 1 tests verify data and infrastructure only.
+**M6 has not run.** Task success, constraint violations, average tool calls, latency, LLM usage and cost are unmeasured. Testing evaluator profiles verifies account provisioning only. No natural-language requests have been executed.
 
 ## File guide
 
@@ -111,20 +178,23 @@ Intent 5 requests a large office order with a ₹400 profile budget. The later e
 ├── Dataset twiggy_genie_v1/       Original six files, unchanged
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                FastAPI liveness
+│   │   ├── main.py                FastAPI, liveness and safe validation errors
+│   │   ├── api.py                 Auth, profile and evaluation routes
+│   │   ├── schemas.py             Input validation and response allowlists
+│   │   ├── services/              Authentication, profile changes and owner-scoped queries
 │   │   ├── config.py              Environment and source paths
 │   │   ├── db.py                  Metadata and engine factory
 │   │   └── models/
-│   │       ├── accounts.py        Users and profiles
+│   │       ├── accounts.py        Users, profiles and bearer sessions
 │   │       ├── catalog.py         Restaurants and dishes
 │   │       └── checkout.py        Carts, orders, lines and confirmations
 │   ├── alembic.ini                Migration location
 │   ├── migrations/
 │   │   ├── env.py                 Online/offline migration setup
 │   │   ├── script.py.mako         Future revision template
-│   │   └── versions/0001_*.py     Initial upgrade and downgrade
+│   │   └── versions/              0001 foundation and 0002 bearer sessions
 │   ├── scripts/seed.py            Idempotent v1 import
-│   ├── tests/                     Fixtures, dataset, database, seed and health tests
+│   ├── tests/                     Catalog, migration, health, auth and profile tests
 │   └── requirements*.txt          Runtime, test and optional PostgreSQL dependencies
 ├── frontend/
 │   ├── index.html                 Browser entry

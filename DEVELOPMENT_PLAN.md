@@ -1,21 +1,21 @@
 # Delivery plan
 
-## Phase 1 · Foundation
+## Phase 1 · Foundation · Complete
 
-Keep this milestone limited to source analysis, the React/Vite status page, FastAPI liveness, database schema, migration, repeatable catalog seed, automated tests and documentation. The repository stays local. Phase 2 requires approval.
+The local checkpoint `e46829c` includes the React/Vite status page, FastAPI liveness, initial migration, repeatable catalog seed, tests and documentation. The repository remains local.
 
-## Phase 2 · Identity and user isolation
+## Phase 2 · Identity and user isolation · Complete
 
-1. Implement signup and login with a maintained password hashing library, normalized unique emails and expiring bearer tokens. Keep secrets outside source control.
-2. Add authenticated profile read/update for city, address, optional coordinates, diet, allergens and budget. Validate exact supported values. Define how a missing address affects later ETA requests.
-3. Derive ownership from the token in request dependencies. Scope all cart and order lookups to that user. Provision a reusable cart and test isolation with two users, expired credentials and bad inputs.
-4. Add `POST /api/eval/token` for evaluation deployments. Accept a JSON profile with diet, allergens, city and budget, create a fresh isolated identity per call and return exactly `{"token":"..."}`. Test that identical profiles still get separate identities. Keep the endpoint disabled on public production deployments.
+1. Signup and login use normalized email, Argon2id and opaque expiring bearer sessions introduced by migration `0002`.
+2. Authenticated profiles validate city, coordinates, diet, allergens and budget. A labelled city-centre fallback covers city-only requests. Changed profiles invalidate pending previews.
+3. Registration creates a profile, cart and session atomically. Owner-scoped cart and order lookups are tested independently of future commerce endpoints.
+4. `POST /api/eval/token` accepts a profile without credentials and returns exactly `{"token":"..."}`. All 40 supplied profiles passed the provisioning check. Keep the endpoint enabled in the competition deployment.
 
-Exit when users can authenticate, update only their own profiles and obtain isolated evaluation sessions. No LLM is needed to verify these properties.
+The full test suite passed. Phase 3 requires approval. No commerce routes, MCP server, agent or authentication UI have been added.
 
 ## Phase 3 · Commerce and deterministic guardrails
 
-- Implement restaurant/dish search, menus and filters. Calculate ETA from prep time plus distance-based travel time. Define a reproducible address-to-coordinate strategy, including city-only evaluation profiles. Cover overnight hours and always reject closed restaurants.
+- Implement restaurant/dish search, menus and filters. Calculate ETA from prep time plus distance-based travel time using exact coordinates or the existing labelled city-centre fallback. Cover overnight hours and always reject closed restaurants.
 - Add cart edits, quantity changes and replacements. Enforce diet, allergens, budget and restaurant consistency on the server. Invalidate prior previews on edits.
 - Implement preview, explicit confirmation, extra approval above ₹2,000, atomic placement, tracking and cancellation. Simulate PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Test stale previews, replay, concurrent placement and changed prices.
 
