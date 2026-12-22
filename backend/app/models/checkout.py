@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint, func,
+    JSON, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint, func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -19,6 +19,7 @@ class Cart(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
     version: Mapped[int] = mapped_column(default=1)
+    restrictions: Mapped[dict | None] = mapped_column(JSON)
 
     user: Mapped[User] = relationship(back_populates="cart")
     items: Mapped[list[CartItem]] = relationship(
@@ -53,6 +54,7 @@ class OrderConfirmation(Base):
     user_id: Mapped[int]
     cart_version: Mapped[int]
     token_digest: Mapped[str] = mapped_column(String(64), unique=True)
+    snapshot_digest: Mapped[str | None] = mapped_column(String(64))
     total: Mapped[int]
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -83,6 +85,9 @@ class Order(Base):
     delivery_address: Mapped[str]
     total: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    stage_seconds: Mapped[int | None]
+    status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivery_estimate: Mapped[dict | None] = mapped_column(JSON)
 
     user: Mapped[User] = relationship(back_populates="orders")
     restaurant: Mapped[Restaurant] = relationship()

@@ -3,9 +3,18 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.api import router
+from app.commerce_api import router as commerce_router
+from app.services.policy import CommerceError
 
-app = FastAPI(title="Twiggy Genie", version="0.2.0")
+app = FastAPI(title="Twiggy Genie", version="0.3.0")
 app.include_router(router)
+app.include_router(commerce_router)
+
+
+@app.exception_handler(CommerceError)
+async def commerce_error(request: Request, exc: CommerceError) -> JSONResponse:
+    status = 404 if exc.issue.code.endswith("_not_found") else 409
+    return JSONResponse(status_code=status, content={"detail": exc.issue.model_dump(exclude_none=True)})
 
 
 @app.exception_handler(RequestValidationError)

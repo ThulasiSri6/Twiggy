@@ -11,13 +11,16 @@ The local checkpoint `e46829c` includes the React/Vite status page, FastAPI live
 3. Registration creates a profile, cart and session atomically. Owner-scoped cart and order lookups are tested independently of future commerce endpoints.
 4. `POST /api/eval/token` accepts a profile without credentials and returns exactly `{"token":"..."}`. All 40 supplied profiles passed the provisioning check. Keep the endpoint enabled in the competition deployment.
 
-The full test suite passed. Phase 3 requires approval. No commerce routes, MCP server, agent or authentication UI have been added.
+The pre-commerce checkpoint is `b7ae46a`. All 51 tests passed before Phase 3 edits.
 
-## Phase 3 · Commerce and deterministic guardrails
+## Phase 3 · Commerce and deterministic guardrails · Complete
 
-- Implement restaurant/dish search, menus and filters. Calculate ETA from prep time plus distance-based travel time using exact coordinates or the existing labelled city-centre fallback. Cover overnight hours and always reject closed restaurants.
-- Add cart edits, quantity changes and replacements. Enforce diet, allergens, budget and restaurant consistency on the server. Invalidate prior previews on edits.
-- Implement preview, explicit confirmation, extra approval above ₹2,000, atomic placement, tracking and cancellation. Simulate PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Test stale previews, replay, concurrent placement and changed prices.
+- Four catalog routes, five cart routes and five order routes share authenticated commerce services. Restaurant availability follows the dataset flag. Delivery combines parallel preparation with rounded-up Haversine travel time.
+- Migration `0003` retains cart limits, quote fingerprints and timing data. Every edit checks the entire candidate cart. A new profile can block existing lines and invalidate previews without deleting the cart.
+- Placement requires an unexpired preview. Totals above ₹2,000 also require an acknowledgement via the preview operation. The simulated lifecycle survives restarts and allows cancellation in the first two stages.
+- All 85 tests passed. A separate live smoke test covered high-value acknowledgement, replay rejection and process restart. See [API contracts and results](README.md#commerce-api) and [policy, ETA and state machines](ARCHITECTURE.md#commerce-services-and-simulation). M6 is still pending.
+
+Stop here until Phase 4 is approved. No MCP, Groq, SSE or full conversational UI has been added.
 
 ## Phase 4 · MCP
 

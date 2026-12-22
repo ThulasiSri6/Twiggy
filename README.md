@@ -2,7 +2,7 @@
 
 AccioJob India AI Open · Round 2 · AI Engineer (Build)
 
-**Phase 2 adds identity and profiles.** FastAPI now supports signup, login, authenticated profile updates and isolated evaluator accounts. Alembic manages ten application tables. The existing React/JSX page checks API connectivity. Use Swagger or an HTTP client for authentication. Search, ordering, MCP and the AI agent are future work.
+**Phase 3 implements simulated commerce.** FastAPI supports authenticated search, cart edits, previews, order placement, tracking and cancellation. The existing React/JSX page checks API connectivity. Use Swagger or an HTTP client for commerce. No real payments, MCP server or AI agent are involved.
 
 See [architecture and walkthrough](ARCHITECTURE.md) for schema decisions and [development plan](DEVELOPMENT_PLAN.md) for the next milestones.
 
@@ -30,7 +30,7 @@ npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run dev
 ```
 
-Open [the React page](http://localhost:5173) or the URL printed by Vite. The page requests `/api/health` through Vite's development proxy to port 8000. The page can retry after an API restart. A production host will need equivalent routing. [FastAPI documentation](http://127.0.0.1:8000/docs) lets you try all seven operations. Paste only the raw token into Swagger's Authorize dialog.
+Open [the React page](http://localhost:5173) or the URL printed by Vite. The page requests `/api/health` through Vite's development proxy to port 8000. The page can retry after an API restart. A production host will need equivalent routing. [FastAPI documentation](http://127.0.0.1:8000/docs) lets you try all 21 operations. Paste only the raw token into Swagger's Authorize dialog.
 
 **Verification from a separate root terminal**
 
@@ -58,7 +58,7 @@ Send JSON bodies. Protected routes take exactly one `Authorization: Bearer <toke
 | POST /api/auth/login | `{"email":"riya@example.com","password":"<private passphrase>"}` | 200 `{"token":"<new token>"}` |
 | GET /api/auth/me | Bearer header | 200 `{"id":1,"email":"riya@example.com"}` |
 | GET /api/profile | Bearer header | 200 with the caller's profile |
-| PATCH /api/profile | `{"allergens":["Peanuts","tree nuts"],"budget":500}` and bearer header | 200 with the complete updated profile |
+| PATCH /api/profile | `{"allergens":["Peanuts","tree nuts"],"budget":500}` and bearer header | 200 with the updated profile and `cart_violations` |
 | POST /api/eval/token | `{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}` | 200 `{"token":"<token>"}` |
 | GET /api/health | None | 200 `{"status":"ok"}` |
 
@@ -106,6 +106,79 @@ Remove-Variable issued, headers
 ### Competition endpoint and deployment limits
 
 `POST /api/eval/token` is intentionally enabled without a secret or an existing account. Send the profile object directly. Every call creates an independent user with password login disabled, an empty cart, a profile and an ordinary expiring bearer session. Keep the route available to the competition evaluator. It permits anonymous database writes. Isolate competition data, limit request size and rate at the gateway, monitor account growth and schedule cleanup of stale evaluation users and expired sessions. For a separate public deployment, exclude this route at the gateway. These operational controls, logout, password recovery and email ownership verification are outside this milestone.
+
+## Commerce API
+
+For an existing Phase 2 database, run `..\.venv\Scripts\python.exe -m alembic upgrade head` from `backend`. Revision `0003` adds columns to the existing ten-table schema. No reimport or new dependencies are required. The following operations require the same bearer header as the profile API. All amounts are whole INR. All orders are simulated.
+
+| Method and route | Request and successful response |
+| --- | --- |
+| GET /api/restaurants | Filtered page of restaurants with matching dish counts, minimum prices and fastest delivery |
+| GET /api/restaurants/{restaurant_id} | City-scoped restaurant details and availability. Descriptions are excluded |
+| GET /api/restaurants/{restaurant_id}/menu | Filtered dish page for an open restaurant |
+| GET /api/dishes | Filtered dish page including original IDs, diet, allergens, spice, rating, price and delivery |
+| GET /api/cart | Current version, restaurant, lines, total, effective limits, delivery and violations |
+| POST /api/cart/items | `{"dish_id":"D0001","quantity":1,"budget":500,"allergens":["peanut"]}` adds units and returns the cart |
+| PATCH /api/cart/items/{dish_id} | `{"quantity":2}` sets units. `{"replace_with":"D0004","quantity":1}` swaps a line atomically |
+| DELETE /api/cart/items/{dish_id} | Remove one line and return the resulting cart |
+| DELETE /api/cart | Clear the basket and its additional restrictions |
+| POST /api/orders/preview | Empty body or `{}` returns a quote. An acknowledgement body approves the original high-value quote |
+| POST /api/orders | `{"confirmation_id":"<original ID>"}` returns 201 with the simulated order |
+| GET /api/orders | Owner's order page, newest ID first, with updated statuses |
+| GET /api/orders/{order_id} | Owner's order, purchased item snapshots, delivery estimate, creation and status timestamps |
+| POST /api/orders/{order_id}/cancel | No body. Returns the cancelled order only during PLACED or ACCEPTED |
+
+### Discovery
+
+Restaurant lists, menus and dish search accept `restaurant_name`, `dish_name`, `cuisine` (case-insensitive substrings), `city` (must match the profile), `diet`, repeated `allergens`, `max_price`, `min_rating`, `min_spice`, `max_spice`, `max_eta` in minutes and `is_open`. Ranges are inclusive. Rating refers to the listed entity. For restaurants, dish filters must match at least one eligible menu entry. Availability follows the dataset flag even across midnight. The default is open only. Use `is_open=false` on the restaurant list for informational closed listings. Closed venues never return orderable dishes.
+
+Pages return `items`, `total`, `offset` and `limit`. The default limit is 25, maximum 100. Offset starts at zero. Catalog sorting uses `sort=rating` (descending), `price`, `eta` or `name` (ascending), then original ID. Restaurant price and ETA sorting use their minimum matching price and fastest matching dish respectively.
+
+```http
+GET /api/dishes?min_spice=4&max_price=299&max_eta=30&allergens=peanut&sort=eta
+Authorization: Bearer <token>
+```
+
+The API uses Haversine distance and rounds the travel time up to whole minutes. Multiple dishes prepare in parallel. The slowest preparation plus one trip determines the cart ETA. At 25 km/h, D0001 from R001 to the Bengaluru fallback is 8.12 km, 10 minutes of preparation and 20 minutes of travel, or 30 minutes total.
+
+### Cart and checkout rules
+
+| Profile diet | Eligible categories |
+| --- | --- |
+| veg | veg |
+| nonveg | veg, egg and nonveg |
+| eggetarian | veg and egg |
+| jain | veg with jain_friendly set |
+
+All seven canonical allergens and their aliases use the profile validation rules above. Any intersection blocks the dish. Unknown exclusions fail validation. Catalog labels do not guarantee absence of cross-contamination.
+
+Search filters apply to that search. Pass order-level `diet`, `allergens`, `budget` and `max_eta` on an add or edit to retain them for this basket. Restrictions tighten cumulatively through the strictest diet, union of exclusions and minimum caps. The profile always applies. A null profile budget defaults to ₹3,000. The total is the sum of catalog unit prices times quantities, with no simulated fees. An acknowledgement cannot raise the budget.
+
+Adding the same dish increments its quantity. Replacement carries over the old quantity when omitted, merging into an existing target line. Clear before switching restaurants. Successful edits advance the version and expire outstanding previews. Failed edits leave all lines, limits and previews unchanged. A changed profile takes effect even if the cart becomes invalid. Inspect `cart_violations` on the update or `violations` on the cart, then repair or clear it. The entire resulting cart must pass each time.
+
+An initial preview returns the cart plus `delivery_address`, `confirmation_id`, `expires_at`, `requires_extra_approval` and `extra_approved`. Show the full preview and obtain explicit user confirmation. For totals **above ₹2,000**, collect an additional acknowledgement and call the same preview route again with
+
+```json
+{"confirmation_id":"<original ID>","acknowledge_high_value":true}
+```
+
+This sets `extra_approved` for only that preview without extending expiry. Place with the original ID alone. A model must never invent the ID or infer approval. The future Genie integration is responsible for recognizing genuine user confirmation. The backend verifies the protocol and enforces all data and policy checks.
+
+Status is calculated from persisted creation time and stage duration on reads. Defaults are PLACED at 0 seconds, ACCEPTED at 30, PREPARING at 60, OUT_FOR_DELIVERY at 90 and DELIVERED at 120. CANCELLED and DELIVERED are terminal. This accelerated clock is separate from the estimated food delivery time.
+
+Unknown or inaccessible records return 404. Invalid inputs return 422. Business conflicts return 409 with a stable code. For example, two D0001 units under a ₹500 cap produce
+
+```json
+{"detail":{"code":"budget_exceeded","message":"Reduce the cart total or clarify the spending limit.","total":686,"budget":500}}
+```
+
+Other codes include `restaurant_conflict`, `restaurant_closed`, `outside_city`, `allergen_conflict`, `diet_conflict`, `eta_exceeded`, `invalid_confirmation`, `preview_changed`, `extra_approval_required` and `cancellation_closed`. See [architecture](ARCHITECTURE.md) for transaction boundaries, configuration and limitations.
+
+### Verified Phase 3 results
+
+The pre-edit baseline passed 51 tests in 33.68 seconds. The final run passed **85 tests in 38.75 seconds**, including 34 new commerce cases. Four concurrent calls using one confirmation produced one 201 and three 409 responses. Competing valid previews for the same cart also produced one order. A simulated insert failure rolled back the confirmation claim and cart reset. Python dependency checks and the Vite production build passed.
+
+SQLite advanced to `0003` without schema drift. Catalog checksums matched before and after migration, and integrity and foreign key checks passed. A separate live Uvicorn test on temporary SQLite placed six D0001 units for ₹2,058 only after the additional acknowledgement, rejected replay, restarted the process with a different stage duration and observed DELIVERED using the original clock. The dump and captured logs contained neither raw session nor confirmation IDs. PostgreSQL has only been checked through offline migration SQL generation.
 
 ### Verified Phase 2 results
 
@@ -167,7 +240,9 @@ Eight descriptions differ from the standard cuisine/city sentence. R007 and R077
 | Request additional approval above ₹2,000 | 1 |
 | Ignore an injection | 1 |
 
-Intent 5 requests a large office order with a ₹400 profile budget. The later evaluator must distinguish a budget conflict from high-value approval. Intent 6 names “Spice House 7”, which is absent. R007 is Dosa Junction 7. Do not silently substitute it. Intent 1 mentions ETA but omits it from the structured expectations. Preserve the supplied fixtures and document any additional scoring criteria.
+Intent 5 requests ten Paneer Biryanis on a ₹400 Pune profile. No open Pune restaurant has a matching dish name. Even ten units at the catalog minimum would cost ₹920. Extra approval cannot override that cap. Intent 6 names “Spice House 7”, which is absent. R007 is Dosa Junction 7. Do not silently substitute it.
+
+Intent 1 mentions ETA but omits it from the structured expectations. A direct live catalog query interpreting spicy as level 4 or higher, price below ₹300 and ETA at most 30 minutes returned six vegetarian, peanut-excluded matches using the Bengaluru fallback and default speed. The first by ETA was D2114 at ₹272 and 18 minutes. This is a filter check with explicit assumptions. It does not score natural-language understanding.
 
 **M6 has not run.** Task success, constraint violations, average tool calls, latency, LLM usage and cost are unmeasured. Testing evaluator profiles verifies account provisioning only. No natural-language requests have been executed.
 
@@ -181,7 +256,9 @@ Intent 5 requests a large office order with a ₹400 profile budget. The later e
 │   │   ├── main.py                FastAPI, liveness and safe validation errors
 │   │   ├── api.py                 Auth, profile and evaluation routes
 │   │   ├── schemas.py             Input validation and response allowlists
-│   │   ├── services/              Authentication, profile changes and owner-scoped queries
+│   │   ├── commerce_api.py        REST adapter and transaction boundaries
+│   │   ├── commerce_schemas.py    Typed commerce inputs and output allowlists
+│   │   ├── services/              Identity, catalog, policy, ETA, cart, checkout and tracking
 │   │   ├── config.py              Environment and source paths
 │   │   ├── db.py                  Metadata and engine factory
 │   │   └── models/
@@ -192,9 +269,9 @@ Intent 5 requests a large office order with a ₹400 profile budget. The later e
 │   ├── migrations/
 │   │   ├── env.py                 Online/offline migration setup
 │   │   ├── script.py.mako         Future revision template
-│   │   └── versions/              0001 foundation and 0002 bearer sessions
+│   │   └── versions/              0001 foundation, 0002 sessions, 0003 commerce
 │   ├── scripts/seed.py            Idempotent v1 import
-│   ├── tests/                     Catalog, migration, health, auth and profile tests
+│   ├── tests/                     Foundation, identity and commerce tests
 │   └── requirements*.txt          Runtime, test and optional PostgreSQL dependencies
 ├── frontend/
 │   ├── index.html                 Browser entry

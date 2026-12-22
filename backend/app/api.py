@@ -8,7 +8,7 @@ from app.db import get_session
 from app.models import User
 from app.schemas import Credentials, Identity, ProfileData, ProfileView, Signup, Token
 from app.services import auth
-from app.services.profiles import IncompleteAccount, profile_view, update_profile
+from app.services.profiles import IncompleteAccount, UpdatedProfile, profile_view, update_profile
 
 
 def prevent_caching(response: Response) -> None:
@@ -64,7 +64,7 @@ def read_profile(owner: Owner) -> ProfileView:
 
 
 @router.patch("/profile", tags=["profile"])
-def edit_profile(data: ProfileData, owner: Owner, db: Database) -> ProfileView:
+def edit_profile(data: ProfileData, owner: Owner, db: Database) -> UpdatedProfile:
     try:
         view = update_profile(db, owner, data)
     except IncompleteAccount:

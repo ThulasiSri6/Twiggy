@@ -1,31 +1,29 @@
-from datetime import datetime, timezone
-
-from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from app.models import Cart, OrderConfirmation, User, UserProfile
-from app.schemas import CITY_CENTRES, DeliveryCoordinates, ProfileData, ProfileView
-from app.services.ownership import owned_cart
+from app.commerce_schemas import Violation
+from app.models import User, UserProfile
+from app.schemas import ProfileData, ProfileView
+from app.services.cart import inspect_cart, invalidate, lock_cart
+from app.services.delivery import destination
 
 
 class IncompleteAccount(Exception):
     pass
 
 
+class UpdatedProfile(ProfileView):
+    cart_violations: list[Violation]
+
+
 def profile_view(profile: UserProfile) -> ProfileView:
     data = ProfileData.model_validate(profile, from_attributes=True)
-    if data.lat is None:
-        lat, lng = CITY_CENTRES[data.city]
-        location = DeliveryCoordinates(lat=lat, lng=lng, source="city_centre")
-    else:
-        location = DeliveryCoordinates(lat=data.lat, lng=data.lng, source="provided")
-    return ProfileView(**data.model_dump(), delivery_coordinates=location)
+    return ProfileView(**data.model_dump(), delivery_coordinates=destination(profile))
 
 
-def update_profile(db: Session, owner: User, patch: ProfileData) -> ProfileView:
+def update_profile(db: Session, owner: User, patch: ProfileData) -> UpdatedProfile:
+    cart = lock_cart(db, owner)
     profile = owner.profile
-    cart = owned_cart(db, owner)
-    if profile is None or cart is None:
+    if profile is None:
         raise IncompleteAccount
 
     changes = patch.model_dump(exclude_unset=True)
@@ -38,18 +36,7 @@ def update_profile(db: Session, owner: User, patch: ProfileData) -> ProfileView:
     if any(getattr(profile, key) != value for key, value in changes.items()):
         for key, value in changes.items():
             setattr(profile, key, value)
-        # Increment in SQL so competing changes cannot lose a version increment.
-        db.execute(
-            update(Cart).where(Cart.id == cart.id, Cart.user_id == owner.id)
-            .values(version=Cart.version + 1)
-        )
-        now = datetime.now(timezone.utc)
-        db.execute(
-            update(OrderConfirmation).where(
-                OrderConfirmation.cart_id == cart.id,
-                OrderConfirmation.user_id == owner.id,
-                OrderConfirmation.consumed_at.is_(None),
-                OrderConfirmation.expires_at > now,
-            ).values(expires_at=now).execution_options(synchronize_session=False)
-        )
-    return profile_view(profile)
+        invalidate(db, cart)
+    # Accept tighter safety preferences even if they block current cart contents.
+    issues = inspect_cart(db, owner, cart).violations
+    return UpdatedProfile(**profile_view(profile).model_dump(), cart_violations=issues)

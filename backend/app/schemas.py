@@ -30,23 +30,8 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
-class ProfileData(Input):
-    address: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
-                                           max_length=500)] | None = None
-    city: str = "Bengaluru"
-    lat: Annotated[float, Field(strict=True, ge=-90, le=90)] | None = None
-    lng: Annotated[float, Field(strict=True, ge=-180, le=180)] | None = None
-    diet: Diet = "veg"
+class AllergenInput(Input):
     allergens: list[Allergen] = Field(default_factory=list)
-    budget: Annotated[int, Field(strict=True, gt=0, le=2_147_483_647)] | None = None
-
-    @field_validator("city")
-    @classmethod
-    def canonical_city(cls, value: str) -> str:
-        for city in CITY_CENTRES:
-            if city.casefold() == value.strip().casefold():
-                return city
-        raise ValueError("Unsupported city")
 
     @field_validator("allergens", mode="before")
     @classmethod
@@ -60,6 +45,24 @@ class ProfileData(Input):
             label = ALIASES.get(key, key)
             result[label] = None
         return list(result)
+
+
+class ProfileData(AllergenInput):
+    address: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                           max_length=500)] | None = None
+    city: str = "Bengaluru"
+    lat: Annotated[float, Field(strict=True, ge=-90, le=90)] | None = None
+    lng: Annotated[float, Field(strict=True, ge=-180, le=180)] | None = None
+    diet: Diet = "veg"
+    budget: Annotated[int, Field(strict=True, gt=0, le=2_147_483_647)] | None = None
+
+    @field_validator("city")
+    @classmethod
+    def canonical_city(cls, value: str) -> str:
+        for city in CITY_CENTRES:
+            if city.casefold() == value.strip().casefold():
+                return city
+        raise ValueError("Unsupported city")
 
     @model_validator(mode="after")
     def paired_coordinates(self) -> Self:

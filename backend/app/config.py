@@ -14,6 +14,19 @@ if not 1 <= SESSION_TTL_MINUTES <= 43_200:
     raise ValueError("SESSION_TTL_MINUTES must be between 1 and 43200")
 
 
+def _positive(name: str, default: int, maximum: int) -> int:
+    value = int(os.getenv(name, str(default)))
+    if not 1 <= value <= maximum:
+        raise ValueError(f"{name} must be between 1 and {maximum}")
+    return value
+
+
+DEFAULT_BUDGET_INR = _positive("DEFAULT_BUDGET_INR", 3000, 2_147_483_647)
+DELIVERY_SPEED_KMPH = _positive("DELIVERY_SPEED_KMPH", 25, 200)
+CONFIRMATION_TTL_SECONDS = _positive("CONFIRMATION_TTL_SECONDS", 300, 3600)
+ORDER_STAGE_SECONDS = _positive("ORDER_STAGE_SECONDS", 30, 86400)
+
+
 def database_url() -> str:
     default = f"sqlite:///{(BACKEND_DIR / 'twiggy.db').as_posix()}"
     return os.getenv("DATABASE_URL", default)
