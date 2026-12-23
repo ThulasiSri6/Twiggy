@@ -1,12 +1,15 @@
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.routing import Route
 
 from app.api import router
 from app.commerce_api import router as commerce_router
+from app.mcp.auth import AuthenticatedMCP
+from app.mcp.server import lifespan
 from app.services.policy import CommerceError
 
-app = FastAPI(title="Twiggy Genie", version="0.3.0")
+app = FastAPI(title="Twiggy Genie", version="0.4.0", lifespan=lifespan)
 app.include_router(router)
 app.include_router(commerce_router)
 
@@ -33,3 +36,6 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
 def health() -> dict[str, str]:
     """Process liveness. Startup and probes never migrate or seed the database."""
     return {"status": "ok"}
+
+
+app.router.routes.append(Route("/mcp", endpoint=AuthenticatedMCP()))

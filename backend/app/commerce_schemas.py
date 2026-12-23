@@ -22,7 +22,7 @@ class Search(AllergenInput):
     min_rating: float = Field(0, ge=0, le=5)
     min_spice: int = Field(0, ge=0, le=5)
     max_spice: int = Field(5, ge=0, le=5)
-    max_eta: int | None = Field(None, gt=0)
+    max_eta: int | None = Field(None, gt=0, le=2_147_483_647)
     is_open: bool = True
     sort: Literal["rating", "price", "eta", "name"] = "rating"
     offset: int = Field(0, ge=0)
@@ -110,6 +110,10 @@ class DishView(BaseModel):
     price: int
     rating: float
     delivery: Estimate
+
+
+class RestaurantWithDishes(RestaurantMatch):
+    dishes: list[DishView]
 
 
 T = TypeVar("T")

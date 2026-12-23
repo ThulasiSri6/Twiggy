@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.commerce_schemas import (
-    DishView, Page, RestaurantMatch, RestaurantView, Restrictions, Search,
+    DishView, Page, RestaurantMatch, RestaurantView, RestaurantWithDishes, Restrictions, Search,
 )
 from app.models import Restaurant, User
 from app.services.delivery import destination, estimate
@@ -70,7 +70,7 @@ def _matches(db: Session, owner: User, filters: Search, restaurant_id: str | Non
             yield place, dishes
 
 
-def _page(rows, filters: Search) -> Page:
+def _sort(rows, filters: Search) -> None:
     def key(row):
         if filters.sort == "price":
             return row.min_price if isinstance(row, RestaurantMatch) else row.price
@@ -82,20 +82,29 @@ def _page(rows, filters: Search) -> Page:
         return -row.rating
 
     rows.sort(key=lambda row: (key(row), row.id))
+
+
+def _page(rows, filters: Search) -> Page:
+    _sort(rows, filters)
     start = filters.offset
     return Page(items=rows[start:start + filters.limit], total=len(rows),
                 limit=filters.limit, offset=start)
 
 
-def search_restaurants(db: Session, owner: User, filters: Search) -> Page[RestaurantMatch]:
+def search_restaurants(db: Session, owner: User, filters: Search, *,
+                       include_dishes: bool = False) -> Page[RestaurantMatch]:
     matches = []
     for place, dishes in _matches(db, owner, filters, restaurants=True):
         fastest = min(dishes, key=lambda d: (d.delivery.eta_minutes, d.id))
-        matches.append(RestaurantMatch(
+        match = RestaurantMatch(
             **RestaurantView.model_validate(place, from_attributes=True).model_dump(),
             matching_dishes=len(dishes), min_price=min(d.price for d in dishes),
             fastest_delivery=fastest.delivery,
-        ))
+        )
+        if include_dishes:
+            _sort(dishes, filters)
+            match = RestaurantWithDishes(**match.model_dump(), dishes=dishes if place.is_open else [])
+        matches.append(match)
     return _page(matches, filters)
 
 

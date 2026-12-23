@@ -27,6 +27,18 @@ CONFIRMATION_TTL_SECONDS = _positive("CONFIRMATION_TTL_SECONDS", 300, 3600)
 ORDER_STAGE_SECONDS = _positive("ORDER_STAGE_SECONDS", 30, 86400)
 
 
+def _allowlist(name: str, default: str) -> list[str]:
+    return [part.strip() for part in os.getenv(name, default).split(",") if part.strip()]
+
+
+MCP_ALLOWED_HOSTS = _allowlist(
+    "MCP_ALLOWED_HOSTS", "localhost,localhost:*,127.0.0.1,127.0.0.1:*,[::1],[::1]:*"
+)
+MCP_ALLOWED_ORIGINS = _allowlist(
+    "MCP_ALLOWED_ORIGINS", "http://localhost:*,http://127.0.0.1:*,http://[::1]:*"
+)
+
+
 def database_url() -> str:
     default = f"sqlite:///{(BACKEND_DIR / 'twiggy.db').as_posix()}"
     return os.getenv("DATABASE_URL", default)

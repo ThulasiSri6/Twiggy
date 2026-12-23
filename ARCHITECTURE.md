@@ -58,7 +58,13 @@ Migration `0002` is additive and leaves revision `0001` untouched. The competiti
 
 ## Commerce services and simulation
 
-The REST adapter in `commerce_api.py` authenticates the request, validates typed inputs, maps domain errors to HTTP and owns the transaction boundary. The commerce modules in `services/` have no FastAPI dependency. A future MCP adapter must also authenticate the caller, use one session per operation, commit successful mutations before reporting success and roll back on errors. See the [REST contracts](README.md#commerce-api).
+The REST adapter in `commerce_api.py` authenticates the request, validates typed inputs, maps domain errors to HTTP and owns the transaction boundary. The commerce modules in `services/` have no FastAPI dependency. See the [REST contracts](README.md#commerce-api).
+
+### MCP adapter
+
+FastAPI serves the official MCP Python SDK's stateless Streamable HTTP transport at `/mcp` and manages its lifespan. The adapter validates the bearer token on every request, including tool discovery. It passes the resolved user ID to each operation and opens a dedicated SQLAlchemy session. The SDK validates the Host and Origin headers against configured allowlists.
+
+The eight tools publish Pydantic input and output schemas. Each call reuses the REST commerce services and commits its transaction before reporting success. Failed operations roll back and return stable error codes. The catalog responses exclude descriptions, and tool inputs cannot supply identity, client prices or changes to the approval threshold. See the [MCP connection guide](README.md#mcp-over-streamable-http).
 
 ### Discovery and delivery
 
@@ -127,7 +133,7 @@ Commerce HTTP routes ───────────────────�
                                          SQLAlchemy / DB
 ```
 
-Keep a modular Python application until independent deployments are useful. REST and the official MCP adapter will call the same services. The built-in agent will use MCP like an external client. This keeps price lookup, ownership checks and policy decisions consistent across both paths. Model output may suggest actions, never authorize purchases. SSE for chat or tracking is separate from MCP transport.
+REST and MCP share the same commerce services. The planned built-in agent will connect through MCP and obtain explicit human approval for purchases. Chat and tracking streams can use separate SSE endpoints.
 
 ## Suggested 20-minute walkthrough
 

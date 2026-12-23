@@ -2,7 +2,7 @@
 
 AccioJob India AI Open · Round 2 · AI Engineer (Build)
 
-**Phase 3 implements simulated commerce.** FastAPI supports authenticated search, cart edits, previews, order placement, tracking and cancellation. The existing React/JSX page checks API connectivity. Use Swagger or an HTTP client for commerce. No real payments, MCP server or AI agent are involved.
+**Phase 4 exposes simulated commerce through MCP and REST.** FastAPI supports authenticated search, cart edits, previews, order placement, tracking and cancellation. The existing React/JSX page checks API connectivity.
 
 See [architecture and walkthrough](ARCHITECTURE.md) for schema decisions and [development plan](DEVELOPMENT_PLAN.md) for the next milestones.
 
@@ -106,6 +106,20 @@ Remove-Variable issued, headers
 ### Competition endpoint and deployment limits
 
 `POST /api/eval/token` is intentionally enabled without a secret or an existing account. Send the profile object directly. Every call creates an independent user with password login disabled, an empty cart, a profile and an ordinary expiring bearer session. Keep the route available to the competition evaluator. It permits anonymous database writes. Isolate competition data, limit request size and rate at the gateway, monitor account growth and schedule cleanup of stale evaluation users and expired sessions. For a separate public deployment, exclude this route at the gateway. These operational controls, logout, password recovery and email ownership verification are outside this milestone.
+
+## MCP over Streamable HTTP
+
+Connect to `http://127.0.0.1:8000/mcp` using Streamable HTTP. Send `Authorization: Bearer <token>` with each request. Tokens from `POST /api/eval/token`, signup and login all work. Configure `MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` for the deployed HTTPS endpoint.
+
+The server advertises typed schemas for `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order` and `cancel_order`. Use `add_to_cart` with `action: "set"` and `quantity` to set a line's quantity. Use `action: "replace"` with `dish_id` and `replace_with` for an atomic swap. A swap keeps the original quantity unless you supply a new one.
+
+Show the preview and obtain explicit approval before calling `place_order` with its confirmation ID. Above ₹2,000, separately obtain additional approval and acknowledge it with `preview_order` using the same ID and `acknowledge_high_value: true`. See the [checkout rules](#cart-and-checkout-rules).
+
+With the server running, use the [MCP Inspector CLI](https://github.com/modelcontextprotocol/inspector/blob/main/clients/cli/README.md) to check discovery. Set `$token` from a fresh session for the test.
+
+```powershell
+npx.cmd @modelcontextprotocol/inspector --cli http://127.0.0.1:8000/mcp --transport http --method tools/list --header "Authorization: Bearer $token"
+```
 
 ## Commerce API
 
