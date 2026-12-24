@@ -9,9 +9,9 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app import config
-from app.commerce_schemas import CartView, OrderView, PlaceInput, Preview, PreviewInput
+from app.commerce_schemas import CartView, OrderView, PlaceInput, Preview, PreviewInput, Restrictions
 from app.models import Cart, Order, OrderConfirmation, OrderItem, User
-from app.services.cart import inspect_cart, invalidate, lock_cart, require_valid
+from app.services.cart import inspect_cart, invalidate, lock_cart, require_valid, tighten_restrictions
 from app.services.orders import now_utc, order_view, utc
 from app.services.policy import CommerceError
 
@@ -37,8 +37,9 @@ def _fingerprint(view: CartView, owner: User) -> str:
     return _digest(json.dumps(snapshot, sort_keys=True, separators=(",", ":")))
 
 
-def _validated(db: Session, owner: User, cart: Cart) -> CartView:
-    view = inspect_cart(db, owner, cart)
+def _validated(db: Session, owner: User, cart: Cart, restrictions: Restrictions | None = None) -> CartView:
+    view = (tighten_restrictions(db, owner, cart, restrictions) if restrictions is not None
+            else inspect_cart(db, owner, cart))
     if not view.items:
         raise CommerceError("empty_cart", "Add at least one dish first.")
     require_valid(view)
@@ -76,7 +77,7 @@ def preview(db: Session, owner: User, data: PreviewInput) -> Preview:
         if record.extra_confirmed_at is None:
             record.extra_confirmed_at = now_utc()
     else:
-        view = _validated(db, owner, cart)
+        view = _validated(db, owner, cart, data.restrictions)
         raw = secrets.token_urlsafe(32)
         record = OrderConfirmation(
             cart_id=cart.id, user_id=owner.id, cart_version=cart.version, total=view.total,

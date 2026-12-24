@@ -62,7 +62,7 @@ def view_cart(db: Session, owner: User, data: Input) -> CartResult:
 
 
 def preview_order(db: Session, owner: User, data: PreviewInput) -> Preview:
-    """Call with {} to quote only. Display the preview and obtain explicit user approval
+    """Request a quote, optionally tightening cart restrictions. Display it and obtain explicit user approval
     before placement. Above INR 2000, obtain additional explicit acknowledgement, then call
     again with the same confirmation_id and acknowledge_high_value=true. Never infer consent."""
     return checkout.preview(db, owner, data)

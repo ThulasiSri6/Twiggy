@@ -112,7 +112,7 @@ Any pending preview -> expired or invalid on timeout, cart/profile change
 Any changed quote or policy violation -> placement blocked
 ```
 
-The server generates 32 random bytes and persists only a SHA-256 token digest. A separate fingerprint covers the ordered item IDs, names, quantities, prices, totals, effective limits, delivery estimate, version and address. This detects offsetting price changes even when the total is unchanged. Reusing the preview operation for acknowledgement binds approval to the same user, version, ID and original expiry. It cannot authorize a sibling quote. Placement accepts no client prices or approval flag. A future agent must show the quote and obtain human approval separately.
+The server generates 32 random bytes and persists only a SHA-256 token digest. A separate fingerprint covers the ordered item IDs, names, quantities, prices, totals, effective limits, delivery estimate, version and address. This detects offsetting price changes even when the total is unchanged. Reusing the preview operation for acknowledgement binds approval to the same user, version, ID and original expiry. It cannot authorize a sibling quote. Placement accepts no client prices or approval flag. Genie chat displays the quote and handles approval on a separate request.
 
 An owner-scoped no-op cart UPDATE takes the write lock before profile, cart or quote data is read. SQLite serializes writers and PostgreSQL locks the matching row. PostgreSQL also requests shared locks for catalog data during validation. Placement rechecks policy, fingerprint, expiry and scope, conditionally claims one unused record, writes the order and immutable lines, clears the cart, advances its version and expires sibling previews in a single transaction. The unique confirmation foreign key is a final safeguard. Failures roll back even after a claim. SQLite write contention limits throughput. Live PostgreSQL concurrency has not been exercised.
 
@@ -121,6 +121,12 @@ An owner-scoped no-op cart UPDATE takes the write lock before profile, cart or q
 The persisted creation time and stage duration determine the current index by flooring elapsed UTC seconds divided by stage seconds, capped at four. The sequence is PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. Only the first two stages may become CANCELLED. A cancelled or delivered order cannot move again. Tracking and listing persist newly reached stages with the calculated boundary timestamp. Cancellation checks elapsed time under a write lock even if nobody polled. A conditional status update prevents a stale poll from undoing cancellation.
 
 There is no background worker. The database can show the last observed stage until the next poll. Elapsed time survives process restarts and configuration changes. A future SSE endpoint can poll the same tracking service using short-lived transactions. The simulation clock is independent of the customer-facing ETA.
+
+## Genie chat
+
+`POST /api/chat` authenticates with the existing bearer dependency. Genie connects to the configured `/mcp` URL through the official SDK and forwards the authenticated user's bearer token only to MCP. It discovers the commerce schemas, calls Groq's native function tools and validates each proposed call before dispatch. The loop allows at most five provider rounds. Text from a completed model round and authoritative commerce events are sent over SSE.
+
+The process keeps up to 256 owner-scoped conversations with five turns of history each and serializes chat requests per user. Conversation restrictions tighten across turns and preview creation applies them in the existing locked cart transaction. The server holds MCP confirmation IDs in memory, exposes opaque approval handles to the authenticated client and executes checkout only from a separate approval request. High-value orders require a second handle and the existing MCP acknowledgement. Cart versioning and expiry still apply to changes made via REST or MCP.
 
 ## Target boundaries for later phases
 
@@ -133,7 +139,19 @@ Commerce HTTP routes ───────────────────�
                                          SQLAlchemy / DB
 ```
 
-REST and MCP share the same commerce services. The planned built-in agent will connect through MCP and obtain explicit human approval for purchases. Chat and tracking streams can use separate SSE endpoints.
+REST and MCP share the same commerce services. The web chat consumes the Genie SSE API.
+
+### Phase 7 deployment topology
+
+For Railway, the Dockerfile's final stage copies the built frontend into the backend image. FastAPI mounts the frontend last, leaving API and MCP routes ahead of static files. The startup script requires a mounted `/data` volume, then migrates and seeds SQLite before starting one Uvicorn worker on Railway's `PORT`. It derives the public MCP host and HTTPS origin from `RAILWAY_PUBLIC_DOMAIN`, and connects the in-process Genie MCP client to loopback. Railway volumes are unavailable during pre-deploy; startup performs database setup after the volume is mounted. The Railway runtime uses root to access the root-owned volume. The same in-memory conversation and single-worker limitations apply. No rate limiter is configured, and a public deployment requires one. This path has not been deployed or verified on Railway.
+
+The prepared Compose setup builds two images. Caddy terminates HTTPS and serves the built React application; `/api` and `/mcp` are forwarded without rewriting to one FastAPI process on the private Compose network. This keeps browser requests same-origin. Caddy streams `text/event-stream` responses and limits backend request bodies to 64 KB. It does not implement rate limits; an appropriate gateway or firewall policy is needed before exposing anonymous account creation and chat publicly.
+
+The application binds port 8000 only inside the Compose network. Its internal Genie MCP client connects to `127.0.0.1:8000/mcp` using the caller's bearer token. The MCP SDK validates the exact external host and HTTPS origin, plus the loopback hosts required by that internal client. External MCP clients use the public HTTPS URL and must authenticate on every request. The reverse proxy preserves the public Host header.
+
+`app_data` persists the SQLite file across container replacement. Migrations and the idempotent catalog import are explicit one-off commands, not startup side effects. Caddy's certificate and configuration directories use their own volumes. One app worker is required: conversation history, active requests and approval handles live in memory and disappear on restart. Horizontal replicas, network filesystems and multi-worker scaling are not supported by this deployment. Backups must use SQLite's online backup mechanism or a stopped database and be stored securely off-host.
+
+The evaluator endpoint remains enabled, and the application has no provisioned public rate limiter. Groq credentials come from an ignored server-side environment file. No paid provider, external host, public TLS endpoint or database has been provisioned. The production-host HTTP integration test uses a mocked provider; the Compose file has been checked for syntax, but actual container startup, HTTPS, persistence across restart and proxy streaming require verification on a host with Docker.
 
 ## Suggested 20-minute walkthrough
 

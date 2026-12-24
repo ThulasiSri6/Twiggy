@@ -60,11 +60,14 @@ class EditItem(Restrictions):
 class PreviewInput(Input):
     confirmation_id: ConfirmationID | None = Field(None, repr=False)
     acknowledge_high_value: bool = Field(False, strict=True)
+    restrictions: Restrictions | None = None
 
     @model_validator(mode="after")
     def require_pair(self) -> Self:
         if (self.confirmation_id is not None) != self.acknowledge_high_value:
             raise ValueError("High-value acknowledgement requires the original confirmation ID")
+        if self.acknowledge_high_value and self.restrictions is not None:
+            raise ValueError("Set restrictions when requesting a new quote")
         return self
 
 

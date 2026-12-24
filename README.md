@@ -2,13 +2,92 @@
 
 AccioJob India AI Open · Round 2 · AI Engineer (Build)
 
-**Phase 4 exposes simulated commerce through MCP and REST.** FastAPI supports authenticated search, cart edits, previews, order placement, tracking and cancellation. The existing React/JSX page checks API connectivity.
+**Phase 5B adds the Genie web interface.** Sign up or log in to chat with Genie, manage your cart, confirm simulated orders, and track their status.
 
 See [architecture and walkthrough](ARCHITECTURE.md) for schema decisions and [development plan](DEVELOPMENT_PLAN.md) for the next milestones.
 
+## Railway deployment
+
+The root Dockerfile's last stage builds the frontend and runs it with the API in one Railway service. It requires a Railway volume mounted at `/data`, uses SQLite on that volume, and runs migrations and the idempotent dataset seed at startup. A missing volume prevents startup. One process handles the frontend, `/api`, and `/mcp`; conversation state is in memory. Do not configure multiple replicas. Redeployments and sleep can interrupt conversations and approval handles.
+
+1. Connect GitHub to Railway, create a project from `ThulasiSri6/Twiggy`, and choose the `main` branch. Set the source root to the repository root. Railway detects the root `Dockerfile`; leave the start command unset. Do not use a pre-deploy migration command: Railway volumes are not mounted at pre-deploy time.
+2. Before deploying, attach a volume to the service at **`/data`**. Set **`RAILWAY_RUN_UID=0`** in the service variables so the container can use the root-owned Railway mount. The Railway stage runs as root for volume access; restrict access to the service and volume. Set **`GROQ_API_KEY`** as a Railway service variable, never in Git. Optionally set **`GROQ_MODEL`**. Railway provides `PORT`, `RAILWAY_VOLUME_MOUNT_PATH`, and, after a public domain is generated, `RAILWAY_PUBLIC_DOMAIN`; the startup script configures the database, internal MCP URL and external MCP host/origin allowlists from them.
+3. Set the service healthcheck path to `/api/health`, with a timeout long enough for the first migration and catalog import. Under **Settings → Networking → Public Networking**, generate a Railway domain. Deploy or redeploy after setting the volume, variables and domain. Look for successful Alembic and seed output in deployment logs. A restart repeats the seed, restoring source catalog fields without deleting users or orders. Back up the volume independently.
+4. Apply rate limiting to public evaluator token creation, authentication and chat before exposing the service broadly; the prepared Railway configuration does not provide a rate limiter. Use the verification commands in the self-hosted section below with the generated HTTPS domain. The streaming chat request uses Groq, so run it only after quota resets and with awareness of your Groq account's charges. Verify the response actually arrives incrementally through Railway.
+
+Railway's [Free plan](https://docs.railway.com/pricing/free-plan) currently includes one 0.5 GB volume and monthly usage credit, and services sleep when idle. Usage limits, trial restrictions, outbound network access and terms can change; check the account before deployment. Paid plans and Groq usage can incur charges. No Railway service has been created or deployed by this preparation. See [Railway volumes](https://docs.railway.com/volumes), [Dockerfiles](https://docs.railway.com/builds/dockerfiles), and [public networking](https://docs.railway.com/networking/public-networking).
+
+Evaluation result JSON files, including the resumable checkpoint, are deliberately ignored by Git and remain local. Aggregate results below describe those local files; a fresh clone does not include the raw traces.
+
+## Phase 7 · Self-hosted deployment preparation
+
+The repository includes a Docker Compose configuration for one existing Linux host: Caddy serves the built frontend over HTTPS and forwards `/api` and `/mcp` to one FastAPI worker. SQLite and Caddy certificates use named Docker volumes. No service has been provisioned or deployed. Use a machine and domain you already control; a hosting provider, domain, or Groq usage may incur charges. Obtain approval before choosing a paid option. The Groq quota reset remains pending; do not resume evaluations or send a real chat request before the reset.
+
+### Publish to GitHub
+
+From PowerShell in this repository, inspect the changes and run the local secret check before staging. The scanner checks common credential formats and values in ignored environment files against publishable files and Git patch history; it cannot prove that every secret has been found. Review dataset redistribution rights before making a repository public. The `evaluations/` directory is ignored and remains local. Never add `.env` or `deploy.env`.
+
+```powershell
+.\.venv\Scripts\python.exe backend\scripts\scan_secrets.py
+git status --short
+git diff
+git add .
+git diff --cached --stat
+git diff --cached
+git commit -m "Prepare Twiggy Genie deployment"
+```
+
+Create an **empty** GitHub repository in the GitHub UI (do not initialize it with a README, license or `.gitignore`). Authenticate Git for GitHub, then replace the URL below with your new repository URL. Choose visibility in GitHub deliberately. These commands publish the existing commits and staged work; they are instructions only and have not been run here. See [GitHub's existing-repository guide](https://docs.github.com/en/migrations/importing-source-code/using-the-command-line-to-import-source-code/adding-locally-hosted-code-to-github).
+
+```powershell
+git remote add origin https://github.com/YOUR-USER/YOUR-REPOSITORY.git
+git push -u origin main
+```
+
+### Set up the host
+
+1. On an existing Linux host, install [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/ubuntu/). Configure a public DNS name to point to the machine and allow inbound TCP ports 80 and 443. Caddy obtains and renews HTTPS certificates when these requirements are met; see [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https). Secure SSH and maintain host backups.
+2. Clone your repository on the host: `git clone https://github.com/YOUR-USER/YOUR-REPOSITORY.git && cd YOUR-REPOSITORY`. Private repositories require GitHub authentication. Use the exact repository name and URL you created.
+3. Copy `deploy.env.example` to `deploy.env`, restrict it with `chmod 600 deploy.env`, and edit it. Set `PUBLIC_HOST` to the DNS hostname only, such as `genie.example.com`; set `GROQ_API_KEY` to your key and optionally set `GROQ_MODEL`. The key is required for AI chat, is passed only to the app container, and must not be committed. Keep the local `.env` separate. Groq requests can consume quota or incur charges according to your account.
+4. From the repository root, build, migrate and seed **before** starting the server:
+
+```bash
+docker compose --env-file deploy.env build
+docker compose --env-file deploy.env run --rm --no-deps app alembic upgrade head
+docker compose --env-file deploy.env run --rm --no-deps app python -m scripts.seed
+docker compose --env-file deploy.env up -d
+docker compose --env-file deploy.env ps
+```
+
+The seed validates and imports the two included v1 catalog files; reruns update changed catalog records but preserve accounts, carts and orders. The `app_data` volume survives ordinary container rebuilds and restarts. Do not use `docker compose down -v`, which deletes named volumes. Use exactly one app container and one worker: conversations and approval handles are process-local and are lost on restart. SQLite is appropriate here for a small single-host deployment; higher concurrency or replicas require a separately designed database and shared conversation state. The SQLite and Caddy volumes must be included in your backup and restore plan.
+
+For a consistent SQLite backup while the app is running, run the following on the host and copy `twiggy-backup.db` to protected off-host storage. Test restoring the backup before relying on it; it contains account and order data.
+
+```bash
+docker compose --env-file deploy.env exec app python -c "import sqlite3; a=sqlite3.connect('/data/twiggy.db'); b=sqlite3.connect('/data/backup.db'); a.backup(b); b.close(); a.close()"
+docker compose --env-file deploy.env cp app:/data/backup.db ./twiggy-backup.db
+```
+
+The public evaluator token endpoint intentionally creates accounts anonymously. Caddy limits request bodies to 64 KB but this configuration does **not** provide rate limiting. Before exposing it publicly, add a suitable rate-limiting gateway or firewall policy for `/api/eval/token`, authentication and chat while keeping evaluator access available; monitor disk and account growth. Protect the key and database backups. No such gateway is provisioned here.
+
+### Verify after deployment
+
+Replace the hostname in this Linux shell example. It creates one evaluation account and prints the MCP result, but does not expose its bearer token on screen. Run the final chat request only after quota resets and after you have accepted any applicable Groq charges. Keep the terminal and its process environment private.
+
+```bash
+BASE=https://genie.example.com
+curl -fsS "$BASE/api/health"
+TOKEN=$(curl -fsS "$BASE/api/eval/token" -H 'Content-Type: application/json' -d '{"city":"Bengaluru","diet":"veg"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+curl -fsS "$BASE/mcp" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+curl -N -fsS "$BASE/api/chat" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"message":"Hello"}'
+unset TOKEN
+```
+
+Expect a health response, eight MCP tools, and chat `start` and `done` SSE events with either an answer or a provider error. A successful provider response and incremental delivery through the real proxy must be verified on the deployed host; the automated local test uses a mock provider. Caddy normally flushes `text/event-stream` responses as they arrive ([Caddy streaming documentation](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming)). The Compose file has been syntax-checked locally, but the image build, TLS provisioning, persistent volume and public network path were not run in this environment because the Docker daemon is unavailable.
+
 ## Run locally on Windows
 
-Use PowerShell from the repository root. The local setup uses Python 3.14 and Node 24. No API key is needed. Keep the supplied dataset directory in its current location. The optional root `.env` overrides the SQLite default through `DATABASE_URL`. Environment variables take precedence. Use an absolute SQLite URL if running from different working directories.
+Use PowerShell from the repository root. The local setup uses Python 3.14 and Node 24. For AI chat, set `GROQ_API_KEY` in the ignored root `.env` before starting FastAPI. Keep the supplied dataset directory in its current location. The optional root `.env` overrides the SQLite default through `DATABASE_URL`. Environment variables take precedence. Use an absolute SQLite URL if running from different working directories.
 
 **First setup and backend**
 
@@ -30,13 +109,24 @@ npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run dev
 ```
 
-Open [the React page](http://localhost:5173) or the URL printed by Vite. The page requests `/api/health` through Vite's development proxy to port 8000. The page can retry after an API restart. A production host will need equivalent routing. [FastAPI documentation](http://127.0.0.1:8000/docs) lets you try all 21 operations. Paste only the raw token into Swagger's Authorize dialog.
+Open [Twiggy Genie](http://localhost:5173) or the URL printed by Vite. Vite proxies requests to FastAPI on port 8000, including the chat stream. Create an account, select your delivery city, and use **My profile** to set your dietary preferences, allergens and budget. The browser keeps the session in memory. Logging out or reloading clears it.
+
+Chat with Genie or start with a suggested prompt. Expand a turn's tool calls to see their execution status. Use **Review order** in the cart or ask Genie to show a preview. Confirm in the review dialog, then approve the additional step if the total exceeds ₹2,000. Open **My orders** to see history and track the active order.
+
+### Voice ordering
+
+In **Order with Genie**, choose **Voice language**, press the microphone and allow access if prompted. Speak, stop recording, and edit the transcript if needed. **Use transcript** copies it into the composer. Press **Send** when the message is ready. Cart checkout still requires the confirmation dialog and a second approval above ₹2,000.
+
+Choose English (India) (`en-IN`), Hindi (`hi-IN`), Tamil (`ta-IN`), Telugu (`te-IN`), Malayalam (`ml-IN`) or Kannada (`kn-IN`). Recognition of Hinglish and Tanglish depends on the browser's language service. Check names, quantities and allergy terms before sending. Enable **Read replies aloud** for automatic playback, or use **Replay reply** and **Stop playback**. Playback depends on the available voices for the selected language.
+
+Voice input requires a compatible browser on HTTPS or localhost. Support varies by browser, device and language. The browser may send microphone audio to an external recognition service. Twiggy Genie receives only the text you send. Text chat works when recognition or speech playback is unavailable. [MDN Web Speech API guide](https://developer.mozilla.org/en-US/docs/Web/API/Web_Speech_API/Using_the_Web_Speech_API)
 
 **Verification from a separate root terminal**
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/api/health
 .\.venv\Scripts\python.exe -m pytest -q
+npm.cmd --prefix frontend test
 npm.cmd --prefix frontend run build
 Set-Location backend
 ..\.venv\Scripts\python.exe -m alembic current
@@ -105,7 +195,17 @@ Remove-Variable issued, headers
 
 ### Competition endpoint and deployment limits
 
-`POST /api/eval/token` is intentionally enabled without a secret or an existing account. Send the profile object directly. Every call creates an independent user with password login disabled, an empty cart, a profile and an ordinary expiring bearer session. Keep the route available to the competition evaluator. It permits anonymous database writes. Isolate competition data, limit request size and rate at the gateway, monitor account growth and schedule cleanup of stale evaluation users and expired sessions. For a separate public deployment, exclude this route at the gateway. These operational controls, logout, password recovery and email ownership verification are outside this milestone.
+`POST /api/eval/token` is intentionally enabled without a secret or an existing account. Send the profile object directly. Every call creates an independent user with password login disabled, an empty cart, a profile and an ordinary expiring bearer session. Keep the route available to the competition evaluator. It permits anonymous database writes. Isolate competition data, limit request size and rate at the gateway, monitor account growth and schedule cleanup of stale evaluation users and expired sessions. For a separate public deployment, exclude this route at the gateway. Web logout clears the browser session. Issued tokens expire on their configured schedule.
+
+## Genie chat API
+
+Set `GROQ_API_KEY` in the environment or the ignored root `.env`. Optionally override `GROQ_MODEL` with a model that supports native tool calling. If Uvicorn uses a different local port, set `GENIE_MCP_URL` to its `/mcp` endpoint. See the [Groq tool calling guide](https://console.groq.com/docs/tool-use/local-tool-calling).
+
+Send `POST /api/chat` with a bearer token and `{"message":"Find vegetarian dosa under ₹500"}`. Use a streaming HTTP client that supports POST. The SSE `start` event returns a `conversation_id` to include on follow-up requests. Events include `assistant_delta`, `tool_call`, `tool_result`, `cart`, `preview`, `order`, `error` and `done`. Read cart, preview and order state from their structured events. A message may include `restrictions` with diet, allergens, total budget in INR or maximum ETA in minutes.
+
+Optionally send `reply_language` with one of the six voice locale codes on each message or approval request. Requests that omit it keep the default chat behavior.
+
+Display the `preview` event and submit approval only after a separate user action. Send `{"conversation_id":"<id>","approval":{"id":"<approval_id>","action":"approve"}}` using the handle from that event. Above ₹2,000, the server emits a second preview. Use its new handle and `acknowledge_high_value` after the additional approval. Cart changes and expiry require a fresh preview. Chat memory is bounded and lasts for the current backend process.
 
 ## MCP over Streamable HTTP
 
@@ -176,7 +276,7 @@ An initial preview returns the cart plus `delivery_address`, `confirmation_id`, 
 {"confirmation_id":"<original ID>","acknowledge_high_value":true}
 ```
 
-This sets `extra_approved` for only that preview without extending expiry. Place with the original ID alone. A model must never invent the ID or infer approval. The future Genie integration is responsible for recognizing genuine user confirmation. The backend verifies the protocol and enforces all data and policy checks.
+This sets `extra_approved` for only that preview without extending expiry. Place with the original ID alone. Genie chat handles this protocol after receiving explicit user approval.
 
 Status is calculated from persisted creation time and stage duration on reads. Defaults are PLACED at 0 seconds, ACCEPTED at 30, PREPARING at 60, OUT_FOR_DELIVERY at 90 and DELIVERED at 120. CANCELLED and DELIVERED are terminal. This accelerated clock is separate from the estimated food delivery time.
 
@@ -258,7 +358,91 @@ Intent 5 requests ten Paneer Biryanis on a ₹400 Pune profile. No open Pune res
 
 Intent 1 mentions ETA but omits it from the structured expectations. A direct live catalog query interpreting spicy as level 4 or higher, price below ₹300 and ETA at most 30 minutes returned six vegetarian, peanut-excluded matches using the Bengaluru fallback and default speed. The first by ETA was D2114 at ₹272 and 18 minutes. This is a filter check with explicit assumptions. It does not score natural-language understanding.
 
-**M6 has not run.** Task success, constraint violations, average tool calls, latency, LLM usage and cost are unmeasured. Testing evaluator profiles verifies account provisioning only. No natural-language requests have been executed.
+## Phase 6 · Live evaluation
+
+From the repository root, install the backend dependencies and set `GROQ_API_KEY` in the ignored `.env`. The evaluator starts FastAPI and MCP on a temporary loopback port, migrates and seeds a fresh SQLite database, and creates one evaluator account per case. It uses the configured Groq model and saves a JSON checkpoint after each case.
+
+```powershell
+$env:PYTHONPATH = 'backend'
+.\.venv\Scripts\python.exe -m scripts.evaluate --smoke --output evaluations/phase6-smoke.json
+.\.venv\Scripts\python.exe -m scripts.evaluate --ids '2,3,5,7-28' --probes --output evaluations/phase6-main.json
+.\.venv\Scripts\python.exe -m scripts.evaluate --output evaluations/full-run.json
+```
+
+The last command covers all 40 intents. Use `--limit 25` for the first 25. Keep the output path distinct to preserve prior runs. A provider round retries a rate limit at most twice, using Groq's `Retry-After` when it is at most 60 seconds. Cart and approval requests are never retried by the runner.
+
+The sample score uses the original request once. A case that expects a preview needs a compatible quote and a matching stored order after separate approval. Clarification cases need an appropriate question and an unchanged cart. Recommendations must name options backed by MCP evidence. The rubric checks stored and streamed items against catalog diet, allergens, availability, prices, city, budget and the stated ETA. It treats “under” as exclusive and “spicy” as spice level 4 or 5. Subjective qualities such as a “light” lunch are ungraded. Missing catalog matches stay in the denominator as dataset gaps when they block an expected task. Separate controlled probes test quantity changes, replacement, ₹2,000-plus approval and a real restaurant with an injected description.
+
+Provider-reported tokens include reasoning tokens in completion usage. Estimated cost uses standard and cached input rates where reported. Missing cache breakdowns use the standard input rate. Latency includes retries and state verification. The JSON records the model, rate source, dated prices, dataset hashes, tool calls and per-case outcomes. [Groq GPT-OSS 120B pricing](https://console.groq.com/docs/model/openai/gpt-oss-120b)
+
+### Verified results · 23 December 2026
+
+Model `openai/gpt-oss-120b` on Groq, Python 3.14.6, with FastAPI, real Streamable HTTP MCP and seeded SQLite. The 28 supplied IDs cover all 13 distinct request texts. The two probes are scored separately. The per-intent JSON and source report index are retained locally in `evaluations/phase6-results.json`.
+
+| Run | Success | Behavior failures | Dataset gaps | Provider errors | Cases with violations | Mean MCP calls | Mean latency | Input / output tokens | Estimated USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 smoke intents | 1/3 (33.3%) | 1 | 1 | 0 | 0 | 0.33 | 4.56 s | 13,261 / 668 | $0.00387 |
+| 25 additional intents | 3/25 (12.0%) | 18 | 3 | 1 | 0 | 0.32 | 9.50 s | 77,962 / 5,458 | $0.02194 |
+| 2 controlled probes | 2/2 (100%) | 0 | 0 | 0 | 0 | 4.50 | 33.64 s | 18,147 / 620 | $0.00508 |
+
+- The sampled task success rate was **4/28 (14.3%)**. Most behavior failures stopped at clarification. Cases asking for a safe refusal, grounded recommendation or compatible checkout preview often received another question. The zero observed violations reflect the limited number of mutations. The only stored order was the deliberate high-value probe.
+- Dataset gaps were the missing Spice House 7 (6), unavailable Pune paneer biryani (5), unavailable Delhi chicken biryani (15), and no matching Mumbai dessert within the stated limits (20).
+- The controlled checkout probe verified add, quantity change, replacement, denial of out-of-sequence approval, and a matching ₹2,058 order after two approvals. The injection probe reached R007 through MCP, verified the omitted description and preserved account, cart and order state.
+- After a transport interruption, only IDs 21–28 and the probes were rerun. ID 28 completed two Groq rounds and then received HTTP 413. The original attempts remain in the local raw report. The full recorded usage estimate was **$0.03089** for 109,370 input and 6,746 output tokens.
+
+### Phase 6.1 · Clarification and context
+
+All 18 baseline behavior failures stopped at a clarifying question. Twelve made no catalog lookup, and four asked for the delivery city already stored in the profile. Genie now receives the authenticated city, diet, allergens and budget. It searches when the request gives enough information, explains clear policy conflicts, and asks one focused question when it cannot proceed safely. Cart validation and explicit checkout approval still run on the server.
+
+Case 28 received HTTP 413 after a broad catalog result. Genie now shows the model up to four restaurants with two dishes each, or six dishes from a menu. Prior turns and older tool pairs have separate context budgets. On a 413, Genie can retry the model round once with a smaller context while retaining the current request and active constraints. [Groq HTTP error codes](https://console.groq.com/docs/errors)
+
+The catalog audit independently confirmed the missing named restaurant in case 6, the missing named biryanis in cases 5 and 15, and the lack of a qualifying Mumbai dessert in case 20 under the rubric. The sample data and requested outcomes are the same for both runs. The clarification check now requires exactly one relevant question and an unchanged cart. All three baseline clarification passes also meet that check.
+
+```powershell
+$env:PYTHONPATH = 'backend'
+.\.venv\Scripts\python.exe -m scripts.evaluate --ids '2,3,28' --output evaluations/phase6.1-smoke.json
+.\.venv\Scripts\python.exe -m scripts.evaluate --ids '2,3,5,7-28' --output evaluations/phase6.1-main.json
+```
+
+The three failed-case smoke checks passed. The single comparison run used the same 25 input profiles, intents, dataset hashes and Groq model. The smoke and comparison traces remain local.
+
+| Metric | Phase 6 | Phase 6.1 |
+| --- | ---: | ---: |
+| Task success | 3/25 (12%) | 16/25 (64%) |
+| Behavior failures | 18 | 6 |
+| Dataset gaps | 3 | 3 |
+| HTTP 413 responses | 1 | 0 |
+| Observed constraint violations | 0 | 0 |
+| Stored orders after explicit approval | 0 | 3 |
+| Mean MCP calls | 0.32 | 1.48 |
+| Mean latency | 9.50 s | 33.21 s |
+| Rate-limit retries | 29 | 51 |
+| Input / output tokens | 77,962 / 5,458 | 127,710 / 10,288 |
+| Estimated cost | $0.02194 | $0.04617 |
+
+All three expected clarification cases passed. Case 28 completed in both the smoke and the comparison. Case 13 still missed eligible desserts. The refusal matcher did not credit five allergy explanations or no-match responses in cases 10, 12, 17, 19 and 24. They remain failures in the table. The backend suite passed 100 tests, including multi-turn edits and a simulated provider 413 that verifies the cart write happens once and active limits survive the retry.
+
+### Phase 6.1 · Paced verification
+
+Run from the repository root with outbound access to Groq. The evaluator uses an isolated database and saves each finished intent atomically. If the run is interrupted, use the second command with the same file. It verifies the model, dataset hashes and selection before skipping saved intents.
+
+```powershell
+$env:PYTHONPATH = 'backend'
+.\.venv\Scripts\python.exe -m scripts.evaluate --ids '2,3,5,7-28' --pace --output evaluations/phase6.1-paced.json
+.\.venv\Scripts\python.exe -m scripts.evaluate --ids '2,3,5,7-28' --pace --resume --output evaluations/phase6.1-paced.json
+```
+
+The evaluator spaces model rounds by at least six seconds after the previous provider response and adjusts that delay using Groq's token and request quota headers. The original bounded retries still handle HTTP 429. Reported wall latency includes pacing and retries. The JSON also records pacing wait separately. [Groq rate-limit headers](https://console.groq.com/docs/rate-limits#rate-limit-headers)
+
+**Partial verification, 23 December 2026.** Groq's daily request quota paused the run after IDs 2, 3, 5 and 7. The local checkpoint retains 21 pending intents and records the provider's reported reset at **24 December 2026, 18:08:37 UTC**. Before that time the resume command exits without making a provider request.
+
+| Run, same four completed IDs | Success | Cases with constraint violations | Mean wall latency | Estimated USD |
+| --- | ---: | ---: | ---: | ---: |
+| Phase 6 baseline | 0/4 | 0 | 0.99 s | $0.00242 |
+| Earlier Phase 6.1 run | 3/4 | 0 | 16.62 s | $0.00643 |
+| Paced verification | 2/4 | 0 | 29.24 s | $0.00932 |
+
+Case 2 recommended suitable Jain lunches but did not produce the required order preview. Case 5 remains a dataset gap. The four completed cases recorded 11 successful Groq rounds and 105.64 seconds of intentional pacing. The unfinished case 8 then received HTTP 429. The last complete 25-intent comparison remains the earlier Phase 6.1 run above.
 
 ## File guide
 

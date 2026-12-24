@@ -1,17 +1,31 @@
+from contextlib import asynccontextmanager
+import os
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.routing import Route
+from starlette.staticfiles import StaticFiles
 
 from app.api import router
+from app.chat_api import router as chat_router
 from app.commerce_api import router as commerce_router
+from app.genie import ChatStore
 from app.mcp.auth import AuthenticatedMCP
-from app.mcp.server import lifespan
+from app.mcp.server import lifespan as mcp_lifespan
 from app.services.policy import CommerceError
 
-app = FastAPI(title="Twiggy Genie", version="0.4.0", lifespan=lifespan)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.chat_store = ChatStore()
+    async with mcp_lifespan(app):
+        yield
+
+
+app = FastAPI(title="Twiggy Genie", version="0.5.0", lifespan=lifespan)
 app.include_router(router)
 app.include_router(commerce_router)
+app.include_router(chat_router)
 
 
 @app.exception_handler(CommerceError)
@@ -39,3 +53,8 @@ def health() -> dict[str, str]:
 
 
 app.router.routes.append(Route("/mcp", endpoint=AuthenticatedMCP()))
+
+# Production can serve the built frontend from the same origin as the API.
+# Mount last so API and MCP routes always take precedence.
+if frontend_dir := os.getenv("FRONTEND_DIR"):
+    app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")

@@ -38,6 +38,11 @@ MCP_ALLOWED_ORIGINS = _allowlist(
     "MCP_ALLOWED_ORIGINS", "http://localhost:*,http://127.0.0.1:*,http://[::1]:*"
 )
 
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
+GROQ_RATE_LIMIT_RETRIES = 0
+GENIE_MCP_URL = os.getenv("GENIE_MCP_URL", "http://127.0.0.1:8000/mcp")
+
 
 def database_url() -> str:
     default = f"sqlite:///{(BACKEND_DIR / 'twiggy.db').as_posix()}"

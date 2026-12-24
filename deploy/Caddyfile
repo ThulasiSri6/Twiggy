@@ -1,0 +1,14 @@
+{$PUBLIC_HOST} {
+    @backend path /api /api/* /mcp /mcp/*
+    handle @backend {
+        request_body {
+            max_size 64KB
+        }
+        reverse_proxy app:8000
+    }
+    handle {
+        root * /srv
+        try_files {path} /index.html
+        file_server
+    }
+}

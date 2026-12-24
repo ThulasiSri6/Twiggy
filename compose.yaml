@@ -1,0 +1,34 @@
+services:
+  app:
+    build:
+      context: .
+      target: backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: sqlite:////data/twiggy.db
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      GENIE_MCP_URL: http://127.0.0.1:8000/mcp
+      MCP_ALLOWED_HOSTS: 127.0.0.1:8000,localhost:8000,${PUBLIC_HOST:?Set PUBLIC_HOST in deploy.env}
+      MCP_ALLOWED_ORIGINS: https://${PUBLIC_HOST:?Set PUBLIC_HOST in deploy.env}
+    volumes:
+      - app_data:/data
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?Set PUBLIC_HOST in deploy.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  app_data:
+  caddy_data:
+  caddy_config:

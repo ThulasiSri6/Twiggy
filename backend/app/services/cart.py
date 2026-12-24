@@ -124,6 +124,14 @@ def add_item(db: Session, owner: User, data: AddItem) -> CartView:
     return _apply(db, owner, cart, counts, data)
 
 
+def tighten_restrictions(db: Session, owner: User, cart: Cart, requested: Restrictions) -> CartView:
+    """Apply additional limits under the caller's existing cart lock."""
+    current = Restrictions(**(cart.restrictions or {}))
+    if combine(current, requested) == current:
+        return inspect_cart(db, owner, cart)
+    return _apply(db, owner, cart, quantities(cart), requested)
+
+
 def edit_item(db: Session, owner: User, dish_id: str, data: EditItem | None) -> CartView:
     cart = lock_cart(db, owner)
     counts = quantities(cart)
