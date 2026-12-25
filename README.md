@@ -4,7 +4,7 @@ AccioJob India AI Open · Round 2 · AI Engineer (Build)
 
 **Phase 5B adds the Genie web interface.** Sign up or log in to chat with Genie, manage your cart, confirm simulated orders, and track their status.
 
-See [architecture and walkthrough](ARCHITECTURE.md) for schema decisions and [development plan](DEVELOPMENT_PLAN.md) for the next milestones.
+See the [architecture diagram and walkthrough](ARCHITECTURE.md#system-architecture) for the system flow and schema decisions, and the [development plan](DEVELOPMENT_PLAN.md) for the next milestones.
 
 ## Railway deployment
 

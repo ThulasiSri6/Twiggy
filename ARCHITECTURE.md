@@ -1,5 +1,11 @@
 # Twiggy Genie architecture
 
+## System architecture
+
+![Twiggy Genie system architecture](Twiggy_Genie_Architecture.png)
+
+The diagram shows the prepared Railway deployment architecture. Railway deployment has not yet been verified. Orders are simulated and require explicit confirmation; totals above ₹2,000 require an additional approval.
+
 ## What runs today
 
 The React page checks FastAPI liveness through Vite's development proxy. FastAPI serves identity, profile, evaluator and commerce requests with a SQLAlchemy session per request. The independent `GET /api/health` probe returns `{"status":"ok"}` even if the database has not been created. Use `alembic current` and the seed command to check the database separately.
