@@ -48,7 +48,10 @@ export function chooseVoice(voices, locale) {
 }
 
 export function speechText(text) {
-  return text.replace(/^\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+)/gm, '')
+  return text.replace(/^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/gm, '')
+    .replace(/^\s*\|\s*|\s*\|\s*$/gm, '')
+    .replace(/\|/g, ', ')
+    .replace(/^\s*(?:#{1,6}\s+|[-*•]\s+|\d+[.)]\s+)/gm, '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/[*_`]/g, '').replace(/\s*\n\s*/g, ' ').trim()
 }

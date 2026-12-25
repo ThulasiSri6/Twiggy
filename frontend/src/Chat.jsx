@@ -7,6 +7,7 @@ import { Notice } from './Account.jsx'
 import { Icon } from './icons.jsx'
 import { MAX_TRANSCRIPT_LENGTH, VOICE_LANGUAGES } from './speech.js'
 import { useVoice } from './useVoice.js'
+import { parseAssistantText, parseInlineText } from './chatFormatting.js'
 
 const prompts = [
   { icon: 'leaf', color: 'green', title: 'Vegetarian favourites', text: 'Find vegetarian favourites near me.', photo: thali },
@@ -42,10 +43,21 @@ function Trace({ calls, browse }) {
   </details>
 }
 
+function inlineText(text) {
+  return parseInlineText(text).map((part, i) => part.type === 'bold'
+    ? <strong key={i}>{part.text}</strong>
+    : part.type === 'italic' ? <em key={i}>{part.text}</em> : part.text)
+}
+
 function AssistantText({ text }) {
-  return <div className="assistant-text">{text.split(/(\*\*[^*]+\*\*)/).map((part, i) => (
-    part.startsWith('**') && part.endsWith('**') ? <strong key={i}>{part.slice(2, -2)}</strong> : part
-  ))}</div>
+  return <div className="assistant-text">{parseAssistantText(text).map((block, index) =>
+    block.type === 'text' ? <span key={index}>{inlineText(block.text)}</span> :
+      <div className="assistant-table-wrap" key={index} role="region" aria-label="Genie response table" tabIndex={0}>
+        <table><thead><tr>{block.header.map((cell, i) => <th scope="col" key={i}>{inlineText(cell)}</th>)}</tr></thead>
+          <tbody>{block.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{inlineText(cell)}</td>)}</tr>)}</tbody>
+        </table>
+      </div>
+  )}</div>
 }
 
 const recordingLabels = {

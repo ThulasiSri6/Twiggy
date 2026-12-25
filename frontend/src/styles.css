@@ -179,6 +179,11 @@ img { display: block; width: 100%; object-fit: cover; }
 .speaker { color: #7e381c; font-size: .78rem; font-weight: 800; }
 .assistant-bubble { padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px 15px 15px 15px; }
 .assistant-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.assistant-table-wrap { max-width: 100%; overflow-x: auto; margin: 8px 0; border: 1px solid var(--line); border-radius: 9px; }
+.assistant-table-wrap table { width: 100%; border-collapse: collapse; white-space: normal; font-size: .9em; }
+.assistant-table-wrap th, .assistant-table-wrap td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+.assistant-table-wrap th { background: #fff1e5; font-weight: 700; }
+.assistant-table-wrap tr:last-child td { border-bottom: 0; }
 .trace { width: min(100%, 420px); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; font-size: .85rem; }
 .trace summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: pointer; color: var(--accent-dark); font-weight: 700; }
 .trace summary::-webkit-details-marker { display: none; }
